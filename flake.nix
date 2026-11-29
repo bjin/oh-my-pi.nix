@@ -255,6 +255,12 @@
       # a cargo that predates the key warns about it and carries on. Library
       # APIs that only the nightly marks `const` cannot be unlocked that way:
       # `postPatch` below drops `const` from the few callers that need them.
+      #
+      # Since 19.3.0 that config also sets `trim-paths = "all"` on the `dev`
+      # and `release` profiles (`ci` inherits the latter). Cargo stabilised the
+      # key in 1.101, which upstream's nightly already is; cargo 1.100 refuses
+      # to build with it unless `-Ztrim-paths` opts in, which `RUSTC_BOOTSTRAP`
+      # permits on stable. Drop the flag once the stable toolchain reaches 1.101.
       rustToolchain = pkgs.rust-bin.stable.latest.minimal;
       rustPlatform = pkgs.makeRustPlatform {
         cargo = rustToolchain;
@@ -324,6 +330,7 @@
             CC=${treeSitterCc} RUSTFLAGS="-C target-cpu=${targetCpu}" \
               cargo build --offline --profile ci --package omp-natives \
                 --ignore-rust-version \
+                -Ztrim-paths \
                 --target ${rustTarget}
 
             runHook postBuild
