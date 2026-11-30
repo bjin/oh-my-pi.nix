@@ -55,7 +55,9 @@ nix build .
 ./result/bin/omp --version
 ```
 
-The native addons build with the latest stable Rust rather than the nightly upstream pins, with `RUSTC_BOOTSTRAP` unlocking the unstable features upstream relies on and `--ignore-rust-version` bypassing its nightly `rust-version` floor. Standard library methods that only the nightly makes `const` cannot be unlocked that way, so `postPatch` drops `const` from the upstream functions that call them. Each `-Ctarget-cpu` variant is a derivation of its own (`.#oh-my-pi.nativeAddons.{baseline,modern}`), so changes to the JS build reuse both.
+The native addon builds with the latest stable Rust rather than the nightly upstream pins, with `RUSTC_BOOTSTRAP` unlocking the unstable features upstream relies on and `--ignore-rust-version` bypassing its nightly `rust-version` floor. Standard library methods that only the nightly makes `const` cannot be unlocked that way, so `postPatch` drops `const` from the upstream functions that call them. The addon is a derivation of its own (`.#oh-my-pi.nativeAddon`), so changes to the JS build reuse it.
+
+Like upstream after 19.4.0 ([25a1c0e](https://github.com/can1357/oh-my-pi/commit/25a1c0e12e4005fe9d84c92f990ea61551502d8f)), the flake builds one x64 addon, `pi_natives.linux-x64.node`, at `-Ctarget-cpu=x86-64-v2 -Ztune-cpu=generic`, instead of separate `baseline` (x86-64-v2) and `modern` (x86-64-v3) addons. Releases up to 19.4.0 still look for the variant names first, then fall back to that file on every CPU.
 
 The source build ships native addons beside the executable rather than extracting an embedded archive into `~/.omp/natives`. Since 18.7.0, the flake disables embedding with `native: null` in upstream's `build-binary.ts`; the previous `embed-native.ts --reset` path no longer exists.
 

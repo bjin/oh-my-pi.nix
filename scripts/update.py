@@ -410,6 +410,7 @@ def verify_no_embedded_native_addons() -> None:
         b"embedded-addons.linux-x64.tar.gz",
         b"pi_natives.linux-x64-baseline.node",
         b"pi_natives.linux-x64-modern.node",
+        b"pi_natives.linux-x64.node",
     )
     binary = omp_binary.read_bytes()
     found_markers = [marker.decode() for marker in embedded_markers if marker in binary]

@@ -193,7 +193,7 @@
       # Upstream drives the shipping addons through Bazel since 17.1.6, but the
       # rule (upstream `bazel/defs.bzl`, `crates/natives/BUILD.bazel`) only
       # compiles the `pi_natives` cdylib at opt/thin-LTO/cgu=16/strip-symbols —
-      # exactly the cargo `ci` profile — with a per-variant `-Ctarget-cpu` floor,
+      # exactly the cargo `ci` profile — with an x86-64 `-Ctarget-cpu` floor,
       # then renames it to the loader's canonical filename. Cargo covers that, so
       # the build stays Bazel-free. The napi CLI is not needed either:
       # `packages/natives/native/index.{js,d.ts}` are committed and regenerated
@@ -204,11 +204,18 @@
       # `packages/natives/package.json#version` after linking. The loader
       # rejects an addon whose `__piNativesBuildVersion()` does not report that
       # version, so every addon cargo builds has to be stamped the same way.
-      nativeAddonVariants = {
-        baseline = "x86-64-v2";
-        modern = "x86-64-v3";
-      };
-      nativeAddonFile = variant: "pi_natives.linux-x64-${variant}.node";
+      #
+      # Upstream 25a1c0e (after 19.4.0) ships one x64 addon per platform instead
+      # of the x86-64-v2 `-baseline` and x86-64-v3 `-modern` pair: hot paths
+      # select AVX2 at runtime, and `-Ztune-cpu=generic` (upstream's
+      # `_X64_RUSTC_FLAGS`) undoes the Sandy Bridge tuning the x86-64-v2 model
+      # implies, which splits those 256-bit loads in half. Ship that addon now:
+      # the variant-aware loader in 19.3.0 and 19.4.0
+      # (`getAddonFilenames` in `packages/natives/native/loader-state.js`)
+      # falls back to the unsuffixed `pi_natives.linux-x64.node` whichever
+      # variant its AVX2 probe picks, and probes it beside `process.execPath`.
+      nativeAddonRustFlags = "-C target-cpu=x86-64-v2 -Z tune-cpu=generic";
+      nativeAddonFile = "pi_natives.linux-x64.node";
       # Keep strict aliasing disabled for locally compiled tree-sitter grammars:
       # vendored `array.h` headers type-pun `Array(T)*` through a generic `Array*`,
       # so GCC may retain a stale pointer across `_array__grow`'s realloc.
@@ -225,23 +232,6 @@
         esac
         exec ${pkgs.stdenv.cc}/bin/cc "$@"
       '';
-      installNativeAddons = lib.concatStrings (
-        lib.mapAttrsToList (variant: _: ''
-          install -Dm755 "packages/natives/native/${nativeAddonFile variant}" \
-            "$out/lib/omp/${nativeAddonFile variant}"
-        '') nativeAddonVariants
-      );
-      addonDlopenRunpath = lib.concatStrings (
-        lib.mapAttrsToList (variant: _: ''
-          patchelf --add-rpath "${lib.makeLibraryPath dlopenedLibraries}" \
-            "$out/lib/omp/${nativeAddonFile variant}"
-        '') nativeAddonVariants
-      );
-      checkNativeAddons = lib.concatStrings (
-        lib.mapAttrsToList (variant: _: ''
-          test -x "$out/lib/omp/${nativeAddonFile variant}"
-        '') nativeAddonVariants
-      );
 
       # Upstream pins a nightly in `rust-toolchain.toml` for pi-natives'
       # `#![feature(alloc_error_hook)]` and for cargo's `[unstable]
@@ -267,98 +257,84 @@
         rustc = rustToolchain;
       };
 
-      # One derivation per variant: `-Ctarget-cpu` reaches every crate, so the
-      # variants have no artifacts to share, and kept apart they build in
-      # parallel, never touch each other's target directory, and survive
-      # changes to the JS build untouched.
-      nativeAddons = lib.mapAttrs (
-        variant: targetCpu:
-        pkgs.stdenv.mkDerivation {
-          pname = "${pname}-natives-${variant}";
-          version = sourceVersion;
-          src = sourceSrc;
+      # A derivation of its own, so the addon survives changes to the JS build
+      # untouched.
+      nativeAddon = pkgs.stdenv.mkDerivation {
+        pname = "${pname}-natives";
+        version = sourceVersion;
+        src = sourceSrc;
 
-          patches = [
-            (pkgs.replaceVars ./system-grammars.patch {
-              inherit grammars;
-            })
-          ];
-          # Since 18.18.3 `omp-shell`'s `Vproc::has_work` is a `const fn` calling
-          # `VecDeque::is_empty`, which is `const` only on nightly; every caller
-          # is runtime code, so a plain `fn` is equivalent.
-          postPatch = ''
-            substituteInPlace crates/shell/src/bash/vm/proc.rs \
-              --replace-fail 'pub const fn has_work(' 'pub fn has_work('
-          '';
+        patches = [
+          (pkgs.replaceVars ./system-grammars.patch {
+            inherit grammars;
+          })
+        ];
+        # Since 18.18.3 `omp-shell`'s `Vproc::has_work` is a `const fn` calling
+        # `VecDeque::is_empty`, which is `const` only on nightly; every caller
+        # is runtime code, so a plain `fn` is equivalent.
+        postPatch = ''
+          substituteInPlace crates/shell/src/bash/vm/proc.rs \
+            --replace-fail 'pub const fn has_work(' 'pub fn has_work('
+        '';
 
-          cargoDeps = rustPlatform.importCargoLock {
-            lockFile = ./upstream/Cargo.lock;
-          };
+        cargoDeps = rustPlatform.importCargoLock {
+          lockFile = ./upstream/Cargo.lock;
+        };
 
-          nativeBuildInputs = [
-            # `opusic-sys` — the `-sys` layer under the `opus` crate — has no
-            # system-libopus path: its default `bundled` feature always compiles
-            # and statically links the libopus it vendors, with CMake.
-            pkgs.cmake
-            # Upstream's `.cargo/config.toml` pins `CMAKE_GENERATOR=Ninja` for the
-            # whole workspace, so every cmake-rs build script configures with `-G
-            # Ninja` and dies unless that generator's build program is on PATH.
-            pkgs.ninja
-            pkgs.pkg-config
-            pkgs.removeReferencesTo
-            pkgs.writableTmpDirAsHomeHook
-            rustToolchain
-            rustPlatform.cargoSetupHook
-          ];
-          strictDeps = true;
-          dontConfigure = true;
-          # CMake belongs to `opusic-sys`, not this derivation's source root.
-          dontUseCmakeConfigure = true;
-          # The `ci` profile strips symbols already.
-          dontStrip = true;
+        nativeBuildInputs = [
+          # `opusic-sys` — the `-sys` layer under the `opus` crate — has no
+          # system-libopus path: its default `bundled` feature always compiles
+          # and statically links the libopus it vendors, with CMake.
+          pkgs.cmake
+          # Upstream's `.cargo/config.toml` pins `CMAKE_GENERATOR=Ninja` for the
+          # whole workspace, so every cmake-rs build script configures with `-G
+          # Ninja` and dies unless that generator's build program is on PATH.
+          pkgs.ninja
+          pkgs.pkg-config
+          pkgs.removeReferencesTo
+          pkgs.writableTmpDirAsHomeHook
+          rustToolchain
+          rustPlatform.cargoSetupHook
+        ];
+        strictDeps = true;
+        dontConfigure = true;
+        # CMake belongs to `opusic-sys`, not this derivation's source root.
+        dontUseCmakeConfigure = true;
+        # The `ci` profile strips symbols already.
+        dontStrip = true;
 
-          env = {
-            RUSTC_BOOTSTRAP = "1";
-            # pcre2-sys links a pkg-config libpcre2 when it finds one; upstream
-            # release builds force the vendored static build instead.
-            PCRE2_SYS_STATIC = "1";
-          };
+        env = {
+          RUSTC_BOOTSTRAP = "1";
+          # pcre2-sys links a pkg-config libpcre2 when it finds one; upstream
+          # release builds force the vendored static build instead.
+          PCRE2_SYS_STATIC = "1";
+        };
 
-          buildPhase = ''
-            runHook preBuild
+        buildPhase = ''
+          runHook preBuild
 
-            CC=${treeSitterCc} RUSTFLAGS="-C target-cpu=${targetCpu}" \
-              cargo build --offline --profile ci --package omp-natives \
-                --ignore-rust-version \
-                -Ztrim-paths \
-                --target ${rustTarget}
+          CC=${treeSitterCc} RUSTFLAGS="${nativeAddonRustFlags}" \
+            cargo build --offline --profile ci --package omp-natives \
+              --ignore-rust-version \
+              -Ztrim-paths \
+              --target ${rustTarget}
 
-            runHook postBuild
-          '';
+          runHook postBuild
+        '';
 
-          installPhase = ''
-            runHook preInstall
+        installPhase = ''
+          runHook preInstall
 
-            install -Dm755 "target/${rustTarget}/ci/libpi_natives.so" \
-              "$out/lib/${nativeAddonFile variant}"
-            # The linker's RPATH names this output, and the fixup that shrinks
-            # it leaves the old string behind: the oh-my-pi build that copies
-            # the addon would otherwise keep this whole output alive.
-            remove-references-to -t "$out" "$out/lib/${nativeAddonFile variant}"
+          install -Dm755 "target/${rustTarget}/ci/libpi_natives.so" \
+            "$out/lib/${nativeAddonFile}"
+          # The linker's RPATH names this output, and the fixup that shrinks
+          # it leaves the old string behind: the oh-my-pi build that copies
+          # the addon would otherwise keep this whole output alive.
+          remove-references-to -t "$out" "$out/lib/${nativeAddonFile}"
 
-            runHook postInstall
-          '';
-        }
-      ) nativeAddonVariants;
-      # The stamp script runs on Bun inside the JS workspace, so the addons are
-      # stamped where oh-my-pi stages them rather than by their own builds.
-      stageNativeAddons = lib.concatStrings (
-        lib.mapAttrsToList (variant: addon: ''
-          install -Dm755 "${addon}/lib/${nativeAddonFile variant}" \
-            "packages/natives/native/${nativeAddonFile variant}"
-          bun scripts/stamp-native-version.ts "packages/natives/native/${nativeAddonFile variant}"
-        '') nativeAddons
-      );
+          runHook postInstall
+        '';
+      };
 
       # `fetchBunDeps` hands the file to `pkgs.callPackage`, whose autofill
       # supplies `copyPathToStore` — an eval-time `builtins.path`. Upstream
@@ -448,7 +424,11 @@
           mkdir -p "$HOME" "$XDG_CACHE_HOME"
           export LD_LIBRARY_PATH="${lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ]}"
 
-          ${stageNativeAddons}
+          # The stamp script runs on Bun inside the JS workspace, so the addon
+          # is stamped where oh-my-pi stages it rather than by its own build.
+          install -Dm755 "${nativeAddon}/lib/${nativeAddonFile}" \
+            "packages/natives/native/${nativeAddonFile}"
+          bun scripts/stamp-native-version.ts "packages/natives/native/${nativeAddonFile}"
 
           bun --cwd=packages/coding-agent run build
 
@@ -459,10 +439,11 @@
           runHook preInstall
 
           install -Dm755 packages/coding-agent/dist/omp "$out/lib/omp/omp"
-          ${installNativeAddons}
+          install -Dm755 "packages/natives/native/${nativeAddonFile}" \
+            "$out/lib/omp/${nativeAddonFile}"
           install -d "$out/bin"
           # A symlink, not a wrapper: process.execPath resolves through it to
-          # the real binary, so the loader still finds the loose addons beside
+          # the real binary, so the loader still finds the loose addon beside
           # it, and no LD_LIBRARY_PATH leaks into everything omp spawns.
           ln -s ../lib/omp/omp "$out/bin/omp"
           install -Dm644 LICENSE "$out/share/licenses/${pname}/LICENSE"
@@ -472,14 +453,18 @@
 
         preFixup = ''
           ohMyPiPostFixup() {
-            ${addonDlopenRunpath}
+            patchelf --add-rpath "${lib.makeLibraryPath dlopenedLibraries}" \
+              "$out/lib/omp/${nativeAddonFile}"
             ${installShellCompletions}
           }
           postFixupHooks+=(ohMyPiPostFixup)
         '';
         # The standalone executable must not retain the build-time Bun. The
-        # addons are copies; references to their builds would ship each twice.
-        disallowedReferences = [ pkgs.bun ] ++ lib.attrValues nativeAddons;
+        # addon is a copy; a reference to its build would ship it twice.
+        disallowedReferences = [
+          pkgs.bun
+          nativeAddon
+        ];
 
         doInstallCheck = true;
         installCheckPhase = ''
@@ -510,7 +495,7 @@
 
           ${installCheckCompletions}
 
-          ${checkNativeAddons}
+          test -x "$out/lib/omp/${nativeAddonFile}"
           if [ -e "$XDG_DATA_HOME/omp/natives" ] || [ -e "$HOME/.omp/natives" ]; then
             echo "omp wrote native addons to a user cache"
             exit 1
@@ -520,7 +505,7 @@
         '';
 
         passthru = {
-          inherit bunDeps nativeAddons rustToolchain;
+          inherit bunDeps nativeAddon rustToolchain;
           bun = pkgs.bun;
         };
 
