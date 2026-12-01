@@ -1,7 +1,7 @@
 {
-  "version": "19.3.0",
-  "rev": "828ffec8b1250c7da95df78d6ce27857ae9a8df7",
-  "hash": "sha256-DaKYtTiI+TLg6mOaNAGdJnHyN+PpgF1/srGFio5qQ4M=",
+  "version": "19.4.0",
+  "rev": "b28a3d938dfc2dc51a94c4e068e7f5041f77379a",
+  "hash": "sha256-vzQog5Z5s9HjeGSumhxQkq363bowagyXDq7ztUB8eR0=",
   "bunVersion": "1.4.4",
   "patchedDependencies": {
     "puppeteer-core@25.18.1": "puppeteer-core@25.18.1.patch"
