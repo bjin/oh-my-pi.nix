@@ -1,9 +1,10 @@
 {
-  "version": "19.4.1",
-  "rev": "4d358eb90b1805528527240c7819dfe32edd3263",
-  "hash": "sha256-qHSJ/E+g46RNafmNv9QDN5SNwlPurzaixMNGwdXHu6o=",
+  "version": "19.4.3",
+  "rev": "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0",
+  "hash": "sha256-9QhiDk0ig9gxhrCO4o8HGz1ohZOJ2BxLvcR4naP3XP8=",
   "bunVersion": "1.4.4",
   "patchedDependencies": {
+    "pe-library@2.0.3": "pe-library@2.0.3.patch",
     "puppeteer-core@25.18.1": "puppeteer-core@25.18.1.patch"
   }
 }
