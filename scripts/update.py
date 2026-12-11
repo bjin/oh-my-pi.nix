@@ -23,6 +23,9 @@ SYSTEM = "x86_64-linux"
 UPSTREAM_REPO_URL = "https://github.com/can1357/oh-my-pi.git"
 UPSTREAM_ARCHIVE_URL = "https://github.com/can1357/oh-my-pi/archive/{rev}.tar.gz"
 UPSTREAM_TAG_GLOB = "v*.*.*"
+# The glob also matches pre-releases such as `v19.4.11-canary.1`; only plain
+# `vX.Y.Z` tags are releases this flake follows.
+RELEASE_TAG_PATTERN = r"v\d+\.\d+\.\d+"
 
 # Files the flake parses while evaluating, copied verbatim out of the release
 # tarball into a flat `upstream/`. Nothing is ever edited in place; an update
@@ -96,19 +99,16 @@ def get_latest_tag() -> tuple[str, str]:
         UPSTREAM_REPO_URL,
         UPSTREAM_TAG_GLOB,
     )
-    lines = output.splitlines()
-    if not lines:
+    tags = (line.split()[1].removeprefix("refs/tags/") for line in output.splitlines())
+    tag = next((tag for tag in tags if re.fullmatch(RELEASE_TAG_PATTERN, tag)), None)
+    if tag is None:
         raise SystemExit("could not find upstream release tags")
-    ref = lines[0].split()[1]
-    tag = ref.removeprefix("refs/tags/")
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
-        raise SystemExit(f"unexpected upstream tag format: {tag}")
     return tag, resolve_tag_revision(tag)
 
 
 def normalize_tag(raw_version: str) -> str:
     tag = raw_version if raw_version.startswith("v") else f"v{raw_version}"
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+    if not re.fullmatch(RELEASE_TAG_PATTERN, tag):
         raise SystemExit(f"unexpected upstream version format: {raw_version}")
     return tag
 
