@@ -269,11 +269,13 @@
             inherit grammars;
           })
         ];
-        # Since 18.18.3 `omp-shell`'s `Vproc::has_work` is a `const fn` calling
-        # `VecDeque::is_empty`, which is `const` only on nightly; every caller
-        # is runtime code, so a plain `fn` is equivalent.
+        # `omp-shell`'s `Vproc` liveness checks are `const fn`s calling
+        # `VecDeque::is_empty`, which is `const` only on nightly: `has_work`
+        # since 18.18.3, and since 19.6.0 also `has_code`, which `has_work` now
+        # calls. Every caller is runtime code, so a plain `fn` is equivalent.
         postPatch = ''
           substituteInPlace crates/shell/src/bash/vm/proc.rs \
+            --replace-fail 'pub const fn has_code(' 'pub fn has_code(' \
             --replace-fail 'pub const fn has_work(' 'pub fn has_work('
         '';
 
