@@ -1,7 +1,7 @@
 {
-  "version": "19.8.1",
-  "rev": "9c981a2d0d023a6fc9abff7429312e840db3f43c",
-  "hash": "sha256-A6f3l24B9YVtjigVH2LeRziO7xEctGU8btgWy/AahsU=",
+  "version": "19.8.2",
+  "rev": "e3b95344b3f24c7bbe42c9e482b05419cd337a00",
+  "hash": "sha256-IDTzb1SkDGYMMG0zjl3m8D4KoFcXZy9GPRe4Qj6TTwc=",
   "bunVersion": "1.4.4",
   "patchedDependencies": {
     "pe-library@2.0.3": "pe-library@2.0.3.patch",
