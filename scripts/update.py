@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -287,12 +288,59 @@ def vendor_upstream_files(tree: Path, patched: dict[str, str]) -> dict[str, str]
     return patched_flat
 
 
+def prefetch_cargo_git_sources(tree: Path) -> dict[str, str]:
+    # Cargo.lock records no content hash for git dependencies, so
+    # `importCargoLock` needs one from us. It maps each `outputHashes` entry to
+    # that package's commit, which makes one entry per commit enough however many
+    # crates come from the same workspace; an entry naming a package that is not
+    # a git dependency is an error, so the map is rebuilt on every update.
+    lock = tomllib.loads((tree / "Cargo.lock").read_text())
+    representatives: dict[str, tuple[str, str]] = {}
+    for package in lock["package"]:
+        source = package.get("source", "")
+        if not source.startswith("git+"):
+            continue
+        match = re.fullmatch(r"git\+([^?#]+)(?:\?[^#]*)?#([0-9a-f]{40})", source)
+        if match is None:
+            raise SystemExit(f"unrecognised cargo git source: {source}")
+        url, rev = match.groups()
+        representatives.setdefault(
+            rev, (f"{package['name']}-{package['version']}", url)
+        )
+
+    hashes: dict[str, str] = {}
+    for rev, (package, url) in representatives.items():
+        print(f"Prefetching {url} at {rev}")
+        # The script `fetchgit` itself runs, from the nixpkgs this flake locks:
+        # it leaves the checkout in the store under the path the build expects,
+        # so nothing is cloned twice.
+        prefetched = json.loads(
+            run(
+                "nix",
+                "run",
+                "--inputs-from",
+                ".",
+                "nixpkgs#nix-prefetch-git",
+                "--",
+                "--quiet",
+                "--fetch-submodules",
+                "--url",
+                url,
+                "--rev",
+                rev,
+            )
+        )
+        hashes[package] = prefetched["hash"]
+    return hashes
+
+
 def write_pin(
     version: str,
     rev: str,
     source_hash: str,
     bun_version: str,
     patched_dependencies: dict[str, str],
+    cargo_output_hashes: dict[str, str],
 ) -> None:
     HASHES_PATH.write_text(
         json.dumps(
@@ -302,6 +350,7 @@ def write_pin(
                 "hash": source_hash,
                 "bunVersion": bun_version,
                 "patchedDependencies": patched_dependencies,
+                "cargoOutputHashes": cargo_output_hashes,
             },
             indent=2,
         )
@@ -486,6 +535,7 @@ def main() -> int:
             hash_source(tree),
             bun_version,
             vendor_upstream_files(tree, read_patched_dependencies(tree)),
+            prefetch_cargo_git_sources(tree),
         )
         stage()
         seed_source(tree, version)

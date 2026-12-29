@@ -257,6 +257,16 @@
         rustc = rustToolchain;
       };
 
+      # `importCargoLock` runs `cargo metadata` on the workspace root of every
+      # git dependency, in derivations the addon's `RUSTC_BOOTSTRAP` does not
+      # reach. Tern's root manifest enables the unstable `profile-rustflags`
+      # feature, which a stable cargo refuses to parse without it.
+      importCargoLock = rustPlatform.importCargoLock.override {
+        cargo = pkgs.writeShellScriptBin "cargo" ''
+          RUSTC_BOOTSTRAP=1 exec ${rustToolchain}/bin/cargo "$@"
+        '';
+      };
+
       # A derivation of its own, so the addon survives changes to the JS build
       # untouched.
       nativeAddon = pkgs.stdenv.mkDerivation {
@@ -279,8 +289,11 @@
             --replace-fail 'pub const fn has_work(' 'pub fn has_work('
         '';
 
-        cargoDeps = rustPlatform.importCargoLock {
+        cargoDeps = importCargoLock {
           lockFile = ./upstream/Cargo.lock;
+          # Recorded by `scripts/update.py`, one per git commit in the lockfile.
+          # `allowBuiltinFetchGit` would need none, but clones during evaluation.
+          outputHashes = srcData.cargoOutputHashes;
         };
 
         nativeBuildInputs = [

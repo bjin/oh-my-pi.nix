@@ -6,5 +6,6 @@
   "patchedDependencies": {
     "pe-library@2.0.3": "pe-library@2.0.3.patch",
     "puppeteer-core@25.18.1": "puppeteer-core@25.18.1.patch"
-  }
+  },
+  "cargoOutputHashes": {}
 }
