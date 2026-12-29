@@ -1,11 +1,14 @@
 {
-  "version": "19.8.15",
-  "rev": "104132af441ab8eeff2c08f724d4a9b84228667e",
-  "hash": "sha256-/ZYEo7MfyZWkIxs8O+4v5/1Hx66ftD5uPKZax1wdog0=",
+  "version": "19.8.16",
+  "rev": "83588ff44170f7d425c20e3d09a708fb8ee18a76",
+  "hash": "sha256-sQJl8IEZ7Bs/rUotMwd0juk+rBV9uFafU0F7BxH84Rg=",
   "bunVersion": "1.4.4",
   "patchedDependencies": {
     "pe-library@2.0.3": "pe-library@2.0.3.patch",
     "puppeteer-core@25.18.1": "puppeteer-core@25.18.1.patch"
   },
-  "cargoOutputHashes": {}
+  "cargoOutputHashes": {
+    "etude-0.1.0": "sha256-K669iQyQsvtsUBPRnwSOKy7oIhlGmrsjay2o++712So=",
+    "stencil-cfg-0.1.0": "sha256-0Jo+xSaUmjzzHmFe8xSG/DkwisSW8fBdGLs16KJXTZo="
+  }
 }
